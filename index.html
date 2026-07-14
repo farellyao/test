@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro Pong - Jeu d'Arcade</title>
+    <style>
+        body {
+            background-color: #111;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        h1 {
+            margin: 10px 0;
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            font-size: 2.5rem;
+            text-shadow: 0 0 10px #fff;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 30px rgba(255, 255, 255, 0.2);
+            border: 4px solid #fff;
+            background-color: #000;
+            border-radius: 4px;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000;
+        }
+
+        /* Screen overlay for Retro CRT Scanlines effect */
+        #game-container::after {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            aspect-ratio: 800/500;
+            background-size: 100% 4px, 3px 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .screen-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 800px;
+            height: 500px;
+            background-color: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 20;
+            transition: opacity 0.3s ease;
+        }
+
+        .screen-overlay.hidden {
+            display: none !important;
+        }
+
+        .btn {
+            background-color: transparent;
+            border: 2px solid #fff;
+            color: #fff;
+            padding: 12px 24px;
+            font-size: 1.2rem;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            margin-top: 20px;
+            transition: all 0.2s ease;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.2);
+        }
+
+        .btn:hover {
+            background-color: #fff;
+            color: #000;
+            box-shadow: 0 0 20px #fff;
+        }
+
+        .instructions {
+            max-width: 500px;
+            text-align: center;
+            line-height: 1.6;
+            margin: 20px 0;
+            font-size: 0.95rem;
+            color: #ccc;
+        }
+
+        .instructions strong {
+            color: #fff;
+        }
+
+        .status-text {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            font-weight: bold;
+        }
+
+        .status-victory {
+            color: #39ff14;
+            text-shadow: 0 0 15px #39ff14;
+        }
+
+        .status-defeat {
+            color: #ff073a;
+            text-shadow: 0 0 15px #ff073a;
+        }
+
+        #footer {
+            margin-top: 15px;
+            font-size: 0.8rem;
+            color: #555;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Retro Pong</h1>
+
+    <div id="game-container">
+        <!-- Start Overlay -->
+        <div id="start-overlay" class="screen-overlay">
+            <h2 class="status-text" style="color: #fff; text-shadow: 0 0 10px #fff;">Prêt à Jouer ?</h2>
+            <div class="instructions">
+                <p>Contrôlez votre raquette de gauche :</p>
+                <p>👉 Déplacez la <strong>souris</strong> verticalement sur l'écran</p>
+                <p>👉 Ou utilisez les touches <strong>Z / S</strong> ou <strong>Flèches Haut / Bas</strong></p>
+                <p>Premier à <strong>5 points</strong> gagne ! La vitesse augmente à chaque rebond.</p>
+            </div>
+            <button class="btn" id="start-btn">Lancer la Partie</button>
+        </div>
+
+        <!-- Game Over Overlay (hidden initially) -->
+        <div id="gameover-overlay" class="screen-overlay hidden">
+            <h2 id="winner-text" class="status-text">Victoire !</h2>
+            <div class="instructions" id="gameover-subtext">
+                Vous avez battu l'ordinateur !
+            </div>
+            <button class="btn" id="restart-btn">Rejouer</button>
+        </div>
+
+        <canvas id="pongCanvas" width="800" height="500"></canvas>
+    </div>
+
+    <div id="footer">
+        Utilisez la souris ou le clavier pour jouer. Visez avec les coins de votre raquette !
+    </div>
+
+    <script>
+        const canvas = document.getElementById('pongCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const startOverlay = document.getElementById('start-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const gameoverOverlay = document.getElementById('gameover-overlay');
+        const winnerText = document.getElementById('winner-text');
+        const gameoverSubtext = document.getElementById('gameover-subtext');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // Sound System using Web Audio API
+        let audioCtx = null;
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+            try {
+                // Resume in case state is suspended
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                if (type === 'hit') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(450, audioCtx.currentTime);
+                    gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.1);
+                } else if (type === 'wall') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(250, audioCtx.currentTime);
+                    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.08);
+                } else if (type === 'score-player') {
+                    // Triumphant double high beep
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
+                    gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.15);
+
+                    setTimeout(() => {
+                        let osc2 = audioCtx.createOscillator();
+                        let gain2 = audioCtx.createGain();
+                        osc2.connect(gain2);
+                        gain2.connect(audioCtx.destination);
+                        osc2.type = 'sine';
+                        osc2.frequency.setValueAtTime(880, audioCtx.currentTime); // A5
+                        gain2.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                        gain2.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+                        osc2.start();
+                        osc2.stop(audioCtx.currentTime + 0.25);
+                    }, 120);
+                } else if (type === 'score-ai') {
+                    // Sad double low beep
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(220, audioCtx.currentTime); // A3
+                    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + 0.15);
+
+                    setTimeout(() => {
+                        let osc2 = audioCtx.createOscillator();
+                        let gain2 = audioCtx.createGain();
+                        osc2.connect(gain2);
+                        gain2.connect(audioCtx.destination);
+                        osc2.type = 'sawtooth';
+                        osc2.frequency.setValueAtTime(146.83, audioCtx.currentTime); // D3
+                        gain2.gain.setValueAtTime(0.12, audioCtx.currentTime);
+                        gain2.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                        osc2.start();
+                        osc2.stop(audioCtx.currentTime + 0.3);
+                    }, 120);
+                }
+            } catch(e) {
+                console.warn('Audio play error:', e);
+            }
+        }
+
+        // Game constants
+        const PADDLE_WIDTH = 12;
+        const PADDLE_HEIGHT = 80;
+        const BALL_SIZE = 10;
+        const INITIAL_BALL_SPEED = 5;
+        const BALL_ACCELERATION = 1.08;
+        const AI_SPEED = 4.2; // Maximum speed the AI paddle can move per frame
+        const MAX_SCORE = 5;
+
+        // Game state
+        let gameState = {
+            isPlaying: false,
+            score: { player: 0, ai: 0 },
+            player: {
+                x: 20,
+                y: canvas.height / 2 - PADDLE_HEIGHT / 2,
+                vy: 0,
+                targetY: canvas.height / 2 - PADDLE_HEIGHT / 2
+            },
+            ai: {
+                x: canvas.width - 20 - PADDLE_WIDTH,
+                y: canvas.height / 2 - PADDLE_HEIGHT / 2
+            },
+            ball: {
+                x: canvas.width / 2,
+                y: canvas.height / 2,
+                vx: 0,
+                vy: 0,
+                speed: INITIAL_BALL_SPEED
+            },
+            keys: {
+                ArrowUp: false,
+                ArrowDown: false,
+                z: false,
+                s: false
+            }
+        };
+
+        // Reset ball to center and serve
+        function resetBall(direction) {
+            gameState.ball.x = canvas.width / 2;
+            gameState.ball.y = canvas.height / 2;
+            gameState.ball.speed = INITIAL_BALL_SPEED;
+
+            // Send ball towards the scorer (direction: 1 for right, -1 for left)
+            let angle = (Math.random() * (Math.PI / 3)) - (Math.PI / 6); // between -30 and 30 deg
+            gameState.ball.vx = direction * gameState.ball.speed * Math.cos(angle);
+            gameState.ball.vy = gameState.ball.speed * Math.sin(angle);
+        }
+
+        function resetGame() {
+            gameState.score.player = 0;
+            gameState.score.ai = 0;
+            gameState.player.y = canvas.height / 2 - PADDLE_HEIGHT / 2;
+            gameState.ai.y = canvas.height / 2 - PADDLE_HEIGHT / 2;
+            resetBall(Math.random() > 0.5 ? 1 : -1);
+        }
+
+        // Event Listeners
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'z' || e.key === 's' || e.key === 'Z' || e.key === 'S') {
+                initAudio();
+            }
+            if (e.key === 'ArrowUp') gameState.keys.ArrowUp = true;
+            if (e.key === 'ArrowDown') gameState.keys.ArrowDown = true;
+            if (e.key === 'z' || e.key === 'Z') gameState.keys.z = true;
+            if (e.key === 's' || e.key === 'S') gameState.keys.s = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowUp') gameState.keys.ArrowUp = false;
+            if (e.key === 'ArrowDown') gameState.keys.ArrowDown = false;
+            if (e.key === 'z' || e.key === 'Z') gameState.keys.z = false;
+            if (e.key === 's' || e.key === 'S') gameState.keys.s = false;
+        });
+
+        // Mouse Controls
+        canvas.addEventListener('mousemove', (e) => {
+            initAudio();
+            const rect = canvas.getBoundingClientRect();
+            const root = document.documentElement;
+            const mouseY = e.clientY - rect.top - root.scrollTop;
+            gameState.player.targetY = mouseY - PADDLE_HEIGHT / 2;
+        });
+
+        // Click listeners to start/restart
+        startBtn.addEventListener('click', () => {
+            initAudio();
+            startOverlay.classList.add('hidden');
+            resetGame();
+            gameState.isPlaying = true;
+        });
+
+        restartBtn.addEventListener('click', () => {
+            initAudio();
+            gameoverOverlay.classList.add('hidden');
+            resetGame();
+            gameState.isPlaying = true;
+        });
+
+        // Game Update Loop
+        function update() {
+            if (!gameState.isPlaying) return;
+
+            // --- Left Paddle (Player) Movement ---
+            let playerSpeed = 8;
+            if (gameState.keys.ArrowUp || gameState.keys.z) {
+                gameState.player.y -= playerSpeed;
+                gameState.player.targetY = gameState.player.y; // Sync mouse tracking
+            } else if (gameState.keys.ArrowDown || gameState.keys.s) {
+                gameState.player.y += playerSpeed;
+                gameState.player.targetY = gameState.player.y; // Sync mouse tracking
+            } else {
+                // Smooth mouse interpolation if keys aren't used
+                let diff = gameState.player.targetY - gameState.player.y;
+                gameState.player.y += diff * 0.2; // Lerp factor
+            }
+
+            // Bound player paddle
+            if (gameState.player.y < 5) gameState.player.y = 5;
+            if (gameState.player.y > canvas.height - PADDLE_HEIGHT - 5) {
+                gameState.player.y = canvas.height - PADDLE_HEIGHT - 5;
+            }
+
+            // --- Right Paddle (AI) Movement ---
+            // Simple smart AI that tracks ball y with speed limit
+            let aiTargetY = gameState.ball.y - PADDLE_HEIGHT / 2;
+            // Let the AI have a small delay if ball is moving away or far to make it beatable
+            let aiSpeedLimit = AI_SPEED;
+            if (gameState.ball.vx < 0) {
+                // AI relaxes when ball is going towards the player
+                aiSpeedLimit = AI_SPEED * 0.6;
+            }
+
+            let aiDiff = aiTargetY - gameState.ai.y;
+            if (Math.abs(aiDiff) > 5) {
+                if (aiDiff > 0) {
+                    gameState.ai.y += Math.min(aiSpeedLimit, aiDiff);
+                } else {
+                    gameState.ai.y -= Math.min(aiSpeedLimit, -aiDiff);
+                }
+            }
+
+            // Bound AI paddle
+            if (gameState.ai.y < 5) gameState.ai.y = 5;
+            if (gameState.ai.y > canvas.height - PADDLE_HEIGHT - 5) {
+                gameState.ai.y = canvas.height - PADDLE_HEIGHT - 5;
+            }
+
+            // --- Ball Movement ---
+            gameState.ball.x += gameState.ball.vx;
+            gameState.ball.y += gameState.ball.vy;
+
+            // --- Top and Bottom Wall Collisions ---
+            if (gameState.ball.y - BALL_SIZE / 2 <= 0) {
+                gameState.ball.y = BALL_SIZE / 2;
+                gameState.ball.vy = -gameState.ball.vy;
+                playSound('wall');
+            } else if (gameState.ball.y + BALL_SIZE / 2 >= canvas.height) {
+                gameState.ball.y = canvas.height - BALL_SIZE / 2;
+                gameState.ball.vy = -gameState.ball.vy;
+                playSound('wall');
+            }
+
+            // --- Paddle Collision ---
+            // Left paddle collision check
+            if (gameState.ball.vx < 0) {
+                if (gameState.ball.x - BALL_SIZE / 2 <= gameState.player.x + PADDLE_WIDTH &&
+                    gameState.ball.x - BALL_SIZE / 2 >= gameState.player.x) {
+
+                    if (gameState.ball.y + BALL_SIZE / 2 >= gameState.player.y &&
+                        gameState.ball.y - BALL_SIZE / 2 <= gameState.player.y + PADDLE_HEIGHT) {
+
+                        // Bounce math depending on where ball hits the paddle
+                        let relativeIntersectY = (gameState.player.y + (PADDLE_HEIGHT / 2)) - gameState.ball.y;
+                        let normalizedIntersectY = relativeIntersectY / (PADDLE_HEIGHT / 2);
+                        let bounceAngle = normalizedIntersectY * (Math.PI / 3.5); // max 51 degrees
+
+                        // Accelerate ball
+                        gameState.ball.speed = Math.min(gameState.ball.speed * BALL_ACCELERATION, 20);
+                        gameState.ball.vx = gameState.ball.speed * Math.cos(bounceAngle);
+                        gameState.ball.vy = -gameState.ball.speed * Math.sin(bounceAngle);
+
+                        // Slightly shift ball out of paddle to prevent multi-hit bugs
+                        gameState.ball.x = gameState.player.x + PADDLE_WIDTH + BALL_SIZE / 2;
+                        playSound('hit');
+                    }
+                }
+            }
+
+            // Right paddle collision check
+            if (gameState.ball.vx > 0) {
+                if (gameState.ball.x + BALL_SIZE / 2 >= gameState.ai.x &&
+                    gameState.ball.x + BALL_SIZE / 2 <= gameState.ai.x + PADDLE_WIDTH) {
+
+                    if (gameState.ball.y + BALL_SIZE / 2 >= gameState.ai.y &&
+                        gameState.ball.y - BALL_SIZE / 2 <= gameState.ai.y + PADDLE_HEIGHT) {
+
+                        // Bounce math
+                        let relativeIntersectY = (gameState.ai.y + (PADDLE_HEIGHT / 2)) - gameState.ball.y;
+                        let normalizedIntersectY = relativeIntersectY / (PADDLE_HEIGHT / 2);
+                        let bounceAngle = normalizedIntersectY * (Math.PI / 3.5);
+
+                        // Accelerate ball
+                        gameState.ball.speed = Math.min(gameState.ball.speed * BALL_ACCELERATION, 20);
+                        gameState.ball.vx = -gameState.ball.speed * Math.cos(bounceAngle);
+                        gameState.ball.vy = -gameState.ball.speed * Math.sin(bounceAngle);
+
+                        gameState.ball.x = gameState.ai.x - BALL_SIZE / 2;
+                        playSound('hit');
+                    }
+                }
+            }
+
+            // --- Goal / Point Scoring ---
+            if (gameState.ball.x - BALL_SIZE / 2 < 0) {
+                // AI scores
+                gameState.score.ai++;
+                playSound('score-ai');
+                if (gameState.score.ai >= MAX_SCORE) {
+                    endGame(false);
+                } else {
+                    resetBall(1); // Serve towards Player
+                }
+            } else if (gameState.ball.x + BALL_SIZE / 2 > canvas.width) {
+                // Player scores
+                gameState.score.player++;
+                playSound('score-player');
+                if (gameState.score.player >= MAX_SCORE) {
+                    endGame(true);
+                } else {
+                    resetBall(-1); // Serve towards AI
+                }
+            }
+        }
+
+        // Draw Loop
+        function draw() {
+            // Clear screen
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw center dashed line (retro style)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([15, 15]);
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]); // Reset to solid
+
+            // Draw scores
+            ctx.fillStyle = '#fff';
+            ctx.font = '72px "Courier New", Courier, monospace';
+            ctx.textAlign = 'center';
+            // Left score
+            ctx.fillText(gameState.score.player, canvas.width / 4, 80);
+            // Right score
+            ctx.fillText(gameState.score.ai, (canvas.width / 4) * 3, 80);
+
+            // Draw Left Paddle (Player)
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(gameState.player.x, gameState.player.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // Draw Right Paddle (AI)
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(gameState.ai.x, gameState.ai.y, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+            // Draw Ball (retro square ball)
+            ctx.fillRect(gameState.ball.x - BALL_SIZE / 2, gameState.ball.y - BALL_SIZE / 2, BALL_SIZE, BALL_SIZE);
+        }
+
+        function endGame(playerWon) {
+            gameState.isPlaying = false;
+
+            if (playerWon) {
+                winnerText.innerText = "Victoire !";
+                winnerText.className = "status-text status-victory";
+                gameoverSubtext.innerText = `Félicitations, vous avez gagné la partie ${gameState.score.player} à ${gameState.score.ai} !`;
+            } else {
+                winnerText.innerText = "Game Over";
+                winnerText.className = "status-text status-defeat";
+                gameoverSubtext.innerText = `L'ordinateur a gagné la partie ${gameState.score.ai} à ${gameState.score.player}.`;
+            }
+
+            gameoverOverlay.classList.remove('hidden');
+        }
+
+        // Main Animation loop
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // Kick off game loop
+        loop();
+    </script>
+</body>
+</html>
